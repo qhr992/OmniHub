@@ -223,8 +223,15 @@ private final class SectionBlock: NSStackView {
 }
 
 /// The "?" at the bottom of the main window's page list.
-final class HelpButton: FocusButton {
-    private var hovering = false { didSet { if hovering != oldValue { restyle() } } }
+final class HelpButton: FocusButton, HoverReactive {
+    private var hovering = false { didSet { if hovering != oldValue { restyle(animated: true) } } }
+
+    func hoverChanged(_ on: Bool) {
+        hovering = on
+        hoverRestScale = 1.1
+        Hover.move(self, scale: on ? 1.1 : 1)
+    }
+    func pressChanged(_ pressed: Bool) { Hover.squeeze(self, pressed, to: 0.88) }
     var isActive = false { didSet { restyle() } }
 
     init() {
@@ -250,20 +257,18 @@ final class HelpButton: FocusButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private func restyle() {
+    private func restyle(animated: Bool = false) {
         let lit = hovering || isActive
-        layer?.backgroundColor = NSColor(white: 1, alpha: isActive ? 0.16 : hovering ? 0.1 : 0.05).cgColor
-        layer?.borderColor = NSColor(white: 1, alpha: lit ? 0.3 : 0.14).cgColor
+        let fill = NSColor(white: 1, alpha: isActive ? 0.16 : hovering ? 0.1 : 0.05).cgColor
+        let edge = NSColor(white: 1, alpha: lit ? 0.3 : 0.14).cgColor
+        if animated, let layer {
+            let duration = hovering ? Hover.fadeIn : Hover.fadeOut
+            Hover.animate(layer, "backgroundColor", to: fill, duration: duration)
+            Hover.animate(layer, "borderColor", to: edge, duration: duration)
+        } else {
+            layer?.backgroundColor = fill
+            layer?.borderColor = edge
+        }
         contentTintColor = NSColor(white: 1, alpha: lit ? 0.95 : 0.6)
     }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                       owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
 }

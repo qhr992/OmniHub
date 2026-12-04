@@ -37,6 +37,9 @@ final class MainHomeView: NSView, DockPage {
 
     func preferredSize(horizontal: Bool) -> NSSize { NSSize(width: 820, height: 560) }
 
+    /// The cards, in reading order.
+    var cards: [NSView] { [playing, system, todos, actions] }
+
     func setWidth(_ width: CGFloat) {
         guard widthConstraint.constant != width else { return }
         widthConstraint.constant = width
@@ -528,8 +531,16 @@ final class ActionsTile: HomeTile {
 
 /// The cover, filling a rounded square (a 16:9 video frame is cropped, not
 /// letterboxed).
-final class CoverView: NSView {
+final class CoverView: NSView, HoverReactive {
     var image: NSImage? { didSet { needsDisplay = true } }
+
+    func hoverChanged(_ hovering: Bool) {
+        guard onClick != nil || !hovering else { return }
+        hoverRestScale = 1.04
+        Hover.move(self, scale: hovering ? 1.04 : 1)
+    }
+    var hoverPressable: Bool { onClick != nil }
+    func pressChanged(_ pressed: Bool) { Hover.squeeze(self, pressed, to: 0.96) }
     /// Set: the cover is a button (pointing hand, click on release inside).
     var onClick: (() -> Void)? { didSet { window?.invalidateCursorRects(for: self) } }
     private var pressed = false
@@ -538,12 +549,11 @@ final class CoverView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard onClick != nil else { return super.mouseDown(with: event) }
         pressed = true
-        layer?.opacity = 0.75
     }
 
     override func mouseUp(with event: NSEvent) {
         guard onClick != nil else { return super.mouseUp(with: event) }
-        defer { pressed = false; layer?.opacity = 1 }
+        defer { pressed = false }
         guard pressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         onClick?()
     }

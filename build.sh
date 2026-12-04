@@ -46,6 +46,7 @@ SOURCES=(
   Sources/ScrollSelfTest.swift
   Sources/Store.swift
   Sources/TaskStore.swift
+  Sources/HoverMotion.swift
   Sources/TaskPreview.swift
   Sources/NoteEditor.swift
   Sources/ClipboardStore.swift
@@ -88,6 +89,7 @@ SOURCES=(
   Sources/MarqueeLabel.swift
   Sources/FloatingDockPanel.swift
   Sources/DockSelfTest.swift
+  Sources/HoverSelfTest.swift
   Sources/KeyboardFocus.swift
   Sources/TabSelfTest.swift
 )

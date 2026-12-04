@@ -111,13 +111,21 @@ private final class Hairline: NSView {
 }
 
 /// One topic in the overview list.
-final class SettingsTopicRow: FocusButton {
+final class SettingsTopicRow: FocusButton, HoverReactive {
     static let height: CGFloat = 52
     var onPick: (() -> Void)?
     var onArrow: ((Int) -> Void)?
     let topicTitle: String
     private let tint: NSColor
-    private var hovering = false { didSet { if hovering != oldValue { restyle() } } }
+    private var hovering = false { didSet { if hovering != oldValue { restyle(animated: true) } } }
+    private var chevron: NSView?
+
+    func hoverChanged(_ on: Bool) {
+        hovering = on
+        // The chevron steps towards where the row leads.
+        if let chevron { Hover.move(chevron, dx: on ? 4 : 0) }
+    }
+    func pressChanged(_ pressed: Bool) { Hover.squeeze(self, pressed, to: 0.98) }
     private var focused = false { didSet { if focused != oldValue { restyle() } } }
 
     init(_ topic: SettingsOverview.Topic) {
@@ -147,6 +155,7 @@ final class SettingsTopicRow: FocusButton {
         let chevron = NSImageView(image: NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold)) ?? NSImage())
         chevron.contentTintColor = NSColor(white: 1, alpha: 0.3)
+        self.chevron = chevron
         for view in [badge, name, detail, chevron] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
@@ -181,30 +190,15 @@ final class SettingsTopicRow: FocusButton {
 
     @objc private func fire() { onPick?() }
 
-    private func restyle() {
-        layer?.backgroundColor = NSColor(white: 1, alpha: focused ? 0.09 : hovering ? 0.06 : 0).cgColor
+    private func restyle(animated: Bool = false) {
+        let fill = NSColor(white: 1, alpha: focused ? 0.09 : hovering ? 0.07 : 0).cgColor
+        if animated, let layer {
+            Hover.animate(layer, "backgroundColor", to: fill, duration: hovering ? Hover.fadeIn : Hover.fadeOut)
+        } else {
+            layer?.backgroundColor = fill
+        }
         layer?.borderColor = tint.withAlphaComponent(0.85).cgColor
         layer?.borderWidth = focused ? 1.5 : 0
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                       owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-
-    // Pressed: the row dims for a moment (opacity only).
-    override func mouseDown(with event: NSEvent) {
-        layer?.opacity = 0.7
-        super.mouseDown(with: event)
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(0.18)
-        layer?.opacity = 1
-        CATransaction.commit()
     }
 
     override func becomeFirstResponder() -> Bool {

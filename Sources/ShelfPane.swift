@@ -302,14 +302,20 @@ final class ShelfRowView: NSView, NSDraggingSource {
         tracking = area
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        actions.alphaValue = 1
-        layer?.backgroundColor = NSColor(white: 1, alpha: 0.11).cgColor
-    }
+    override func mouseEntered(with event: NSEvent) { light(true) }
+    override func mouseExited(with event: NSEvent) { light(false) }
 
-    override func mouseExited(with event: NSEvent) {
-        actions.alphaValue = 0
-        layer?.backgroundColor = NSColor(white: 1, alpha: 0.06).cgColor
+    /// The row lights and its buttons fade in; out a little slower.
+    private func light(_ on: Bool) {
+        let duration = on ? Hover.fadeIn : Hover.fadeOut
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = Hover.ease
+            actions.animator().alphaValue = on ? 1 : 0
+        }
+        if let layer {
+            Hover.animate(layer, "backgroundColor", to: NSColor(white: 1, alpha: on ? 0.11 : 0.06).cgColor, duration: duration)
+        }
     }
 
     // MARK: Open / drag out

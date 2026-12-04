@@ -293,6 +293,7 @@ final class FloatingDockPanel: NSPanel, EscDismissable, NSTextFieldDelegate {
 
 
     // Test hooks for the dock self-test.
+    static var debugPanel: FloatingDockPanel? { shared }
     static func debugCardSize(page: Page, x: Double, y: Double) -> NSSize {
         let panel = instance()
         Prefs.set("dock.posX", x)
@@ -633,6 +634,7 @@ final class FloatingDockPanel: NSPanel, EscDismissable, NSTextFieldDelegate {
 
         buildHomePage()
         contentView = root
+        HoverDirector.install(on: self)
     }
 
     private func buildHomePage() {
@@ -1631,6 +1633,9 @@ final class FloatingDockPanel: NSPanel, EscDismissable, NSTextFieldDelegate {
     private static let zoomEase = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
     private var ghosts: [NSView] = []
     private var transitioning = false
+    /// The ball may lean towards the pointer: it rests beside the open
+    /// card (closed, a touch opens the card, and that is the answer).
+    fileprivate var ballCanLean: Bool { expanded && !transitioning && !dragging }
 
     /// Picture of the card. `contentOnly` leaves out the backdrop and veil,
     /// which a page-to-page morph draws itself (continuously).
@@ -1996,6 +2001,7 @@ final class FloatingDockPanel: NSPanel, EscDismissable, NSTextFieldDelegate {
         taskPreview.close()
         quickAdd.stringValue = ""
         quickAdd.isHidden = true
+        HoverDirector.director(of: self)?.clear()
         let hadKeyboard = isKeyWindow
         let canAnimate = !Self.headless && isVisible && !dragging && !cardView.isHidden && !transitioning
         let oldRect = cardView.frame.offsetBy(dx: frame.minX, dy: frame.minY)
@@ -2449,9 +2455,21 @@ final class CardView: NSView {
 // MARK: - Ball
 
 /// The round icon / pill. Dragging moves the whole widget; a click and a
-/// right-click are passed on to the panel.
-final class DockBallView: NSView {
+/// right-click are passed on to the panel. Under the pointer it lights up
+/// (and, beside the open card, grows a little).
+final class DockBallView: NSView, HoverReactive {
     weak var owner: FloatingDockPanel?
+
+    func hoverChanged(_ hovering: Bool) {
+        Hover.wash(self, hovering, alpha: 0.12, radius: min(bounds.width, bounds.height) / 2)
+        hoverRestScale = 1.08
+        if !hovering || owner?.ballCanLean == true { Hover.move(self, scale: hovering ? 1.08 : 1) }
+    }
+
+    func pressChanged(_ pressed: Bool) {
+        guard owner?.ballCanLean == true || !pressed else { return }
+        Hover.squeeze(self, pressed, to: 0.92)
+    }
     private var grab = NSPoint.zero
     private var moved = false
 
@@ -2680,8 +2698,8 @@ final class ProgressBar: NSView {
         hoverArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { isHovering = false; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) { isHovering = true; Hover.fadeRedraw(self) }
+    override func mouseExited(with event: NSEvent) { isHovering = false; Hover.fadeRedraw(self, in: Hover.fadeOut) }
 
     override func resetCursorRects() {
         if isSeekable { addCursorRect(bounds, cursor: .pointingHand) }
@@ -2734,8 +2752,14 @@ final class ProgressBar: NSView {
 
 /// The player's cover: a click opens the playing app. Handles the click
 /// itself and takes the first click even when the card is not key.
-final class ClickableImageView: NSImageView {
+final class ClickableImageView: NSImageView, HoverReactive {
     var onClick: (() -> Void)?
+
+    func hoverChanged(_ hovering: Bool) {
+        hoverRestScale = 1.06
+        Hover.move(self, scale: hovering ? 1.06 : 1)
+    }
+    func pressChanged(_ pressed: Bool) { Hover.squeeze(self, pressed, to: 0.94) }
     private var pressed = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -2752,8 +2776,13 @@ final class ClickableImageView: NSImageView {
     }
 }
 
-final class ClickableStack: NSStackView {
+final class ClickableStack: NSStackView, HoverReactive {
     var onClick: (() -> Void)?
+
+    func hoverChanged(_ hovering: Bool) {
+        Hover.wash(self, hovering, alpha: 0.08, radius: 6, outset: NSSize(width: 5, height: 2))
+    }
+    func pressChanged(_ pressed: Bool) { Hover.squeeze(self, pressed, to: 0.97) }
     private var pressed = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -2773,7 +2802,12 @@ final class ClickableStack: NSStackView {
 
 // MARK: - Task row
 
-final class DockTaskRow: NSView {
+final class DockTaskRow: NSView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) {
+        Hover.wash(self, hovering, alpha: 0.08, radius: 6, outset: NSSize(width: 4, height: 1))
+    }
+    var hoverPressable: Bool { false }
+
     private let task: TaskItem
     private let checkbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let label = NSTextField(labelWithString: "")

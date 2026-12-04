@@ -2,20 +2,26 @@ import AppKit
 
 /// A card on the main window's Home: a hairline-edged surface with a badge
 /// and title on top, an optional control at the header's end, and an
-/// optional colour wash from the top left.
-class HomeTile: NSView {
+/// optional colour wash from the top left. Under the pointer it rises a
+/// little, its edge lit, a soft shadow beneath.
+class HomeTile: NSView, HoverReactive {
     let content = NSStackView()
     private let header = NSStackView()
     private let wash = CAGradientLayer()
+    private let tint: NSColor
 
     init(title: String, symbol: String, tint: NSColor) {
+        self.tint = tint
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 16
         layer?.backgroundColor = NSColor(white: 1, alpha: 0.045).cgColor
         layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
         layer?.borderWidth = 1
-        layer?.masksToBounds = true
+        // Not clipped: the shadow under a lifted card lies outside it.
+        layer?.masksToBounds = false
+        wash.cornerRadius = 16
+        wash.masksToBounds = true
         wash.startPoint = CGPoint(x: 0, y: 1)
         wash.endPoint = CGPoint(x: 0.9, y: 0)
         wash.colors = [NSColor.clear.cgColor, NSColor.clear.cgColor]
@@ -58,6 +64,9 @@ class HomeTile: NSView {
         header.addArrangedSubview(view)
     }
 
+    func hoverChanged(_ hovering: Bool) { Hover.lift(self, hovering, radius: 16, halo: .tinted(tint)) }
+    var hoverPressable: Bool { false }
+
     /// Tints the card from its top left (nil: none).
     func setWash(_ color: NSColor?) {
         let top = (color ?? .clear).withAlphaComponent(color == nil ? 0 : 0.30).cgColor
@@ -73,27 +82,54 @@ class HomeTile: NSView {
     }
 }
 
-/// A small text button: "All ›", "+ New to-do".
-final class HomeLink: FocusButton {
+/// A small text button: "All ›", "+ New to-do". Under the pointer, words
+/// light up and underline; an icon alone gets a round light and grows.
+final class HomeLink: FocusButton, HoverReactive {
     init(_ title: String, symbol: String? = nil, color: NSColor = NSColor(white: 1, alpha: 0.55),
          action: @escaping () -> Void) {
         self.handler = action
+        self.text = L(title)
+        self.symbolName = symbol
+        self.color = color
         super.init(frame: .zero)
         isBordered = false
-        let text = NSMutableAttributedString(string: L(title),
-                                             attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                                                          .foregroundColor: color])
-        if let symbol {
-            if !text.string.isEmpty { text.insert(NSAttributedString(string: " "), at: 0) }
-            text.insert(Self.symbol(symbol, size: title.isEmpty ? 15 : 10, color: color), at: 0)
-        }
-        attributedTitle = text
+        render(lit: false)
         setAccessibilityTitle(L(title))
         target = self
         self.action = #selector(fire)
     }
 
     private let handler: () -> Void
+    private let text: String
+    private let symbolName: String?
+    private let color: NSColor
+    private var isIcon: Bool { text.isEmpty }
+
+    private func render(lit: Bool) {
+        let tone = lit ? color.blended(withFraction: 0.6, of: .white)?.withAlphaComponent(1) ?? .white : color
+        var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                                                         .foregroundColor: tone]
+        if lit { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        let title = NSMutableAttributedString(string: text, attributes: attributes)
+        if let symbolName {
+            if !title.string.isEmpty { title.insert(NSAttributedString(string: " "), at: 0) }
+            title.insert(Self.symbol(symbolName, size: isIcon ? 15 : 10, color: tone), at: 0)
+        }
+        attributedTitle = title
+    }
+
+    func hoverChanged(_ hovering: Bool) {
+        if isIcon {
+            Hover.apply(.icon, to: self, hovering)
+        } else {
+            Hover.fadeRedraw(self, in: hovering ? Hover.fadeIn : Hover.fadeOut)
+            render(lit: hovering)
+        }
+    }
+
+    func pressChanged(_ pressed: Bool) { Hover.squeeze(self, pressed, to: isIcon ? 0.88 : 0.95) }
+
+    var debugLit: Bool { attributedTitle.attribute(.underlineStyle, at: attributedTitle.length - 1, effectiveRange: nil) != nil }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -158,10 +194,10 @@ final class RingGauge: NSView {
 }
 
 /// One of the quick actions: a badge over a caption, in a soft square.
-final class HomeAction: FocusButton {
+final class HomeAction: FocusButton, HoverReactive {
     private let handler: () -> Void
     private var hovering = false {
-        didSet { if hovering != oldValue { needsDisplay = true } }
+        didSet { if hovering != oldValue { Hover.fadeRedraw(self, in: hovering ? Hover.fadeIn : Hover.fadeOut) } }
     }
 
     init(_ title: String, symbol: String, tint: NSColor, action: @escaping () -> Void) {
@@ -199,15 +235,11 @@ final class HomeAction: FocusButton {
 
     @objc private func fire() { handler() }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                       owner: self, userInfo: nil))
+    func hoverChanged(_ on: Bool) {
+        hovering = on
+        hoverRestScale = 1.05
+        Hover.move(self, scale: on ? 1.05 : 1)
     }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
 
     private var shape: NSBezierPath { NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 12, yRadius: 12) }
 
@@ -221,7 +253,12 @@ final class HomeAction: FocusButton {
 }
 
 /// A to-do on Home: a ring to tick it off, the title, and when it is due.
-final class HomeTodoRow: NSView {
+final class HomeTodoRow: NSView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) {
+        Hover.wash(self, hovering, alpha: 0.06, radius: 8, outset: NSSize(width: 6, height: 1))
+    }
+    var hoverPressable: Bool { false }
+
     init(_ item: TaskItem, onDone: @escaping () -> Void) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false

@@ -104,6 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DockSelfTest.run()
             return
         }
+        if args.contains("--hover-selftest") {
+            HoverSelfTest.run()
+            return
+        }
 
         if let index = args.firstIndex(of: "--l10n-selftest") {
             let folder = index + 1 < args.count ? URL(fileURLWithPath: args[index + 1], isDirectory: true) : nil

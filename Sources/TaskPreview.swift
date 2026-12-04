@@ -53,6 +53,7 @@ final class TaskPreview: NSObject {
         surface.layer?.borderWidth = 1
         surface.layer?.borderColor = NSColor(white: 1, alpha: 0.12).cgColor
         panel.contentView = surface
+        HoverDirector.install(on: panel)
         _ = buildContent()
         place(content, in: surface)
     }

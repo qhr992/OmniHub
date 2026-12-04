@@ -701,7 +701,10 @@ final class MonthGridView: NSView {
 
 // MARK: - Calendar event row
 
-final class EventRowView: NSView {
+final class EventRowView: NSView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) { Hover.wash(self, hovering, alpha: 0.05, radius: 7) }
+    var hoverPressable: Bool { false }
+
     init(entry: CalendarSource.Entry) {
         super.init(frame: .zero)
         wantsLayer = true
@@ -754,7 +757,10 @@ final class FlippedView: NSView {
 
 // MARK: - Row
 
-final class TaskRowView: NSView {
+final class TaskRowView: NSView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) { Hover.wash(self, hovering, alpha: 0.05, radius: 7) }
+    var hoverPressable: Bool { false }
+
     private let task: TaskItem
     private var labels: [NSTextField] = []
     private var dueLabel: NSTextField?

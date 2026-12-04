@@ -61,6 +61,7 @@ final class MenuBarPanel: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        HoverDirector.director(of: content.window)?.clear()
         anchor.orderOut(nil)
         content.didHide()
     }
@@ -142,6 +143,11 @@ final class MenuBarPanelView: NSView {
         timer.invalidate()
         self.timer = nil
         SystemStats.shared.release()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { HoverDirector.install(on: window) }
     }
 
     @objc private func mediaChanged() { playing.update() }
