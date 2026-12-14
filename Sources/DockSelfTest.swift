@@ -107,7 +107,13 @@ enum DockSelfTest {
     /// Return closes it.
     private static func quickAddTodo() {
         let store = TaskStore.shared
-        let before = Set(store.items.map(\.id))
+        var before = Set(store.items.map(\.id))
+        // Every to-do may be done: one open item to show (removed at the end).
+        if store.active.isEmpty {
+            store.add(title: "selftest open to-do", note: "", due: nil)
+            before = Set(store.items.filter { $0.title != "selftest open to-do" }.map(\.id))
+        }
+        let seeded = Set(store.items.filter { !before.contains($0.id) }.map(\.id))
         _ = FloatingDockPanel.debugCardSize(page: .home, x: 0.5, y: 0)
         let rowsBefore = FloatingDockPanel.debugTasks.rows
         // With music playing (player beside the list) and without: the
@@ -131,17 +137,33 @@ enum DockSelfTest {
               "\(frames)")
         snap("dock-home-quick-add.png")
         FloatingDockPanel.debugQuickAdd("selftest quick to-do")
-        let added = store.items.filter { !before.contains($0.id) }
+        let added = store.items.filter { !before.contains($0.id) && !seeded.contains($0.id) }
         check("Return adds it to the Home list (no date); the field stays for the next one",
               added.count == 1 && added.first?.title == "selftest quick to-do" && added.first?.due == nil
                 && FloatingDockPanel.debugTasks.rows == rowsBefore + 1 && FloatingDockPanel.debugQuickAddShown,
               "added=\(added.map(\.title)) rows \(rowsBefore)→\(FloatingDockPanel.debugTasks.rows)")
         FloatingDockPanel.debugQuickAdd("  ")
         check("Return on an empty field closes it, adding nothing",
-              !FloatingDockPanel.debugQuickAddShown && store.items.filter { !before.contains($0.id) }.count == 1)
+              !FloatingDockPanel.debugQuickAddShown && store.items.filter { !before.contains($0.id) && !seeded.contains($0.id) }.count == 1)
         FloatingDockPanel.debugQuickAdd(nil)
         FloatingDockPanel.debugQuickAddEscape()
         check("Esc closes the field", !FloatingDockPanel.debugQuickAddShown)
+
+        // Music playing, pointer on Home: Space plays / pauses, except while
+        // typing a to-do, where it belongs to the text and the input method.
+        var song = MediaObserver.NowPlaying()
+        song.title = "Test Song"; song.artist = "Tester"; song.isPlaying = true; song.duration = 200; song.elapsed = 20
+        MediaObserver.shared.debugInject(song)
+        FloatingDockPanel.closeCard()
+        _ = FloatingDockPanel.debugCardSize(page: .home, x: 0.5, y: 0)
+        let atRest = FloatingDockPanel.debugHomeKeysWanted
+        FloatingDockPanel.debugFocusQuickAdd()
+        let typing = FloatingDockPanel.debugHomeKeysWanted
+        FloatingDockPanel.debugQuickAddEscape()
+        let afterwards = FloatingDockPanel.debugHomeKeysWanted
+        check("Space plays / pauses from Home, but not while typing a to-do (input method gets it)",
+              atRest && !typing && afterwards, "rest=\(atRest) typing=\(typing) after=\(afterwards)")
+        MediaObserver.shared.debugInject(nil)
         for item in store.items where !before.contains(item.id) { store.remove(item.id) }
         FloatingDockPanel.closeCard()
     }

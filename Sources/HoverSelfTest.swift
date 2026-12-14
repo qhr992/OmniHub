@@ -23,10 +23,14 @@ enum HoverSelfTest {
         FloatingDockPanel.headless = true
         let saved = ["dock.posX", "dock.posY", "main.page"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
 
+        // Home shows its icon-only buttons (a to-do's round check) only with
+        // an open to-do; every to-do may be done, so one is added for the run.
+        let todo = TaskStore.shared.add(title: "selftest hover home to-do", note: "", due: nil)
         mainWindow()
         card()
         menuBar()
         reduceMotion()
+        if let todo { TaskStore.shared.remove(todo.id) }
 
         for (key, value) in saved { Prefs.set(key, value) }
         print(failures == 0 ? "RESULT: all passed" : "RESULT: \(failures) failed")

@@ -2064,9 +2064,11 @@ final class FloatingDockPanel: NSPanel, EscDismissable, NSTextFieldDelegate {
 
     /// While the pointer rests on the home page: Space = play / pause,
     /// ⌘→ / ⌘← = forward / back 5 s, ⇧⌘→ / ⇧⌘← = next / previous.
+    /// Not while a field on the card is being typed in: these are system-wide
+    /// hotkeys, caught before the input method, so Space would never pick a
+    /// candidate (or type a space) and ⌘← / ⌘→ would not move the caret.
     private func updateHomeKeys(pointerOnCard: Bool = false) {
-        let wanted = expanded && page == .home && pointerOnCard && playing != nil && isVisible
-        if !wanted {
+        if !homeKeysWanted(pointerOnCard: pointerOnCard, visible: isVisible) {
             if !homeKeys.isEmpty { homeKeys = [] }
             return
         }
@@ -2080,6 +2082,17 @@ final class FloatingDockPanel: NSPanel, EscDismissable, NSTextFieldDelegate {
             (kVK_LeftArrow, cmd | shift, { MediaObserver.shared.previousTrack() })
         ]
         homeKeys = bindings.compactMap { HotKey(keyCode: UInt32($0.0), carbonModifiers: $0.1, action: $0.2) }
+    }
+
+    private func homeKeysWanted(pointerOnCard: Bool, visible: Bool) -> Bool {
+        expanded && page == .home && pointerOnCard && playing != nil && visible && !(firstResponder is NSTextView)
+    }
+
+    /// Test hook: whether the playback keys would be on with the pointer on
+    /// Home (decided without registering them, so a test run never takes
+    /// the real Space key).
+    static var debugHomeKeysWanted: Bool {
+        instance().homeKeysWanted(pointerOnCard: true, visible: true)
     }
 
     // MARK: Ball: files dropped on it go to the Shelf
@@ -2249,6 +2262,15 @@ final class FloatingDockPanel: NSPanel, EscDismissable, NSTextFieldDelegate {
         FocusKeeper.activateSelf()
         makeKeyAndOrderFront(nil)
         makeFirstResponder(quickAdd)
+        updateHomeKeys()
+    }
+
+    /// Test hook: puts the keyboard in the quick-add field the way a click
+    /// on + does outside a test run.
+    static func debugFocusQuickAdd() {
+        let panel = instance()
+        if panel.quickAdd.isHidden { panel.toggleQuickAdd() }
+        panel.makeFirstResponder(panel.quickAdd)
     }
 
     private func closeQuickAdd() {
