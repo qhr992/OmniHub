@@ -3,12 +3,18 @@ import AppKit
 // Parts of the activity page beyond the metric tiles: Display Sleep, the
 // battery and the busiest apps.
 
-/// A rounded, faintly lit surface, like the metric tiles.
-class ActivitySurface: NSView {
+/// A rounded, faintly lit surface, like the metric tiles. Rises a little
+/// under the pointer.
+class ActivitySurface: NSView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) { Hover.lift(self, hovering, radius: 10, by: 2, border: (0, 0.16)) }
+    var hoverPressable: Bool { false }
+
     init() {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 10
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor(white: 1, alpha: 0).cgColor
         layer?.backgroundColor = NSColor(white: 1, alpha: 0.07).cgColor
         translatesAutoresizingMaskIntoConstraints = false
     }
@@ -290,7 +296,10 @@ final class TopAppsBox: ActivitySurface {
 }
 
 /// One app: a bar behind (its share), icon, name and the figure.
-final class TopAppRow: NSView {
+final class TopAppRow: NSView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) { Hover.wash(self, hovering, alpha: 0.07, radius: 5) }
+    var hoverPressable: Bool { false }
+
     private let icon = NSImageView()
     private let name = ActivitySurface.label("", size: 11, weight: .medium)
     private let value = ActivitySurface.label("", size: 10.5, alpha: 0.75, mono: true)

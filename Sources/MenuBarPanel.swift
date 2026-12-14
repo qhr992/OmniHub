@@ -61,6 +61,7 @@ final class MenuBarPanel: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        HoverDirector.director(of: content.window)?.clear()
         anchor.orderOut(nil)
         content.didHide()
     }
@@ -144,6 +145,11 @@ final class MenuBarPanelView: NSView {
         SystemStats.shared.release()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { HoverDirector.install(on: window) }
+    }
+
     @objc private func mediaChanged() { playing.update() }
     @objc private func statsChanged() { system.update() }
 
@@ -151,6 +157,7 @@ final class MenuBarPanelView: NSView {
 
     /// Test hook: a click on the player's cover, through to the app switch.
     func debugOpenPlayer() { playing.debugOpen() }
+    var debugPlayingCompact: Bool { layoutSubtreeIfNeeded(); return playing.isCompact }
 }
 
 /// The system as on the Activity page: Display Sleep, then CPU, memory, GPU,

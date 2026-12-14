@@ -231,7 +231,12 @@ final class ActivityView: NSView {
 // MARK: - Tile
 
 /// One metric: name and current value on top, a moving area chart below.
-final class MetricTile: NSView {
+final class MetricTile: NSView, HoverReactive {
+    // Clipped (the chart runs to the rounded edge), so no shadow: it rises
+    // and its edge lights.
+    func hoverChanged(_ hovering: Bool) { Hover.lift(self, hovering, radius: 10, by: 2, border: (0, 0.18)) }
+    var hoverPressable: Bool { false }
+
     private let valueLabel = NSTextField(labelWithString: "—")
     private let detailLabel = NSTextField(labelWithString: "")
     private let chart = SparklineView()
@@ -241,6 +246,8 @@ final class MetricTile: NSView {
         wantsLayer = true
         layer?.cornerRadius = 10
         layer?.backgroundColor = NSColor(white: 1, alpha: 0.07).cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor(white: 1, alpha: 0).cgColor
         layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
 

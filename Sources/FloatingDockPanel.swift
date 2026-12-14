@@ -15,7 +15,7 @@ import UniformTypeIdentifiers
 /// through the entry icons or the global hotkeys. Hovering always opens Home
 /// and folds away when the pointer leaves; a page opened by a click or a
 /// hotkey stays until it is closed (× at the top right, Esc, or the hotkey).
-final class FloatingDockPanel: NSPanel, EscDismissable {
+final class FloatingDockPanel: NSPanel, EscDismissable, NSTextFieldDelegate {
     private static var shared: FloatingDockPanel?
 
     private static let iconSize: CGFloat = 40
@@ -127,6 +127,13 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
     private let modeButton = NSButton()
     private let likeButton = NSButton()
     private let tasksBox = NSStackView()
+    private let quickAdd = NSTextField()
+    private lazy var taskPreview: TaskPreview = {
+        let preview = TaskPreview()
+        preview.onEdit = { [weak self] id in self?.openTask(id) }
+        preview.onChange = { [weak self] id in self?.markPreviewed(id) }
+        return preview
+    }()
     private let tasksScroll = NSScrollView()
     private var tasksHeight: NSLayoutConstraint!
     private var sideWidth: NSLayoutConstraint!
@@ -252,6 +259,7 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
             + "layout=\(shared.isHorizontal ? "horizontal" : "vertical") "
             + "ball=\(geometry.ball) card=\(geometry.card.map { "\($0)" } ?? "-") "
             + "mediaShown=\(!shared.player.isHidden) taskRows=\(shared.tasksBox.arrangedSubviews.count) "
+            + "taskPreview=\(shared.taskPreview.debugFrame) lit=\(debugPreviewedRows.map { $0.moving ? "moving" : "still" }) "
             + "holiday=\"\(shared.holidayLabel.isHidden ? "" : shared.holidayLabel.stringValue)\" "
             + "pill=\(shared.compactLabel.isHidden ? "bars" : "text") text=\"\(shared.compactLabel.text)\" "
             + "overflow=\(Int(shared.compactLabel.overflow)) rolls=\(shared.compactLabel.rolls) "
@@ -285,6 +293,7 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
 
 
     // Test hooks for the dock self-test.
+    static var debugPanel: FloatingDockPanel? { shared }
     static func debugCardSize(page: Page, x: Double, y: Double) -> NSSize {
         let panel = instance()
         Prefs.set("dock.posX", x)
@@ -625,6 +634,7 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
 
         buildHomePage()
         contentView = root
+        HoverDirector.install(on: self)
     }
 
     private func buildHomePage() {
@@ -732,7 +742,28 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
         let taskHeader = NSTextField(labelWithString: L("To-dos"))
         taskHeader.font = .systemFont(ofSize: 10, weight: .semibold)
         taskHeader.textColor = NSColor(white: 1, alpha: 0.45)
-        side.addArrangedSubview(taskHeader)
+        // + : a field for a new to-do right here (Return adds, Esc closes).
+        let addTodo = HomeLink("", symbol: "plus", color: NSColor(white: 1, alpha: 0.7)) { [weak self] in
+            self?.toggleQuickAdd()
+        }
+        addTodo.toolTip = L("New to-do")
+        addTodo.setAccessibilityTitle(L("New to-do"))
+        let headerGap = NSView()
+        headerGap.setContentHuggingPriority(.init(1), for: .horizontal)
+        let taskHeaderRow = NSStackView(views: [taskHeader, headerGap, addTodo])
+        taskHeaderRow.spacing = 6
+        side.addArrangedSubview(taskHeaderRow)
+        taskHeaderRow.widthAnchor.constraint(equalTo: side.widthAnchor, constant: -10).isActive = true
+        quickAdd.placeholderString = L("New to-do")
+        quickAdd.font = .systemFont(ofSize: 12)
+        quickAdd.bezelStyle = .roundedBezel
+        quickAdd.target = self
+        quickAdd.action = #selector(addQuickTodo)
+        quickAdd.cell?.sendsActionOnEndEditing = false
+        quickAdd.delegate = self
+        quickAdd.isHidden = true
+        side.addArrangedSubview(quickAdd)
+        quickAdd.widthAnchor.constraint(equalTo: side.widthAnchor, constant: -10).isActive = true
         // The to-dos scroll (trackpad or wheel) once there are more than fit.
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
@@ -903,12 +934,17 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
         } else {
             for task in all {
                 let row = DockTaskRow(task: task)
-                row.onOpen = { [weak self] id in self?.openTask(id) }
+                row.onOpen = { [weak self] id in self?.taskPreview.close(); self?.openTask(id) }
+                row.onPreview = { [weak self, weak row] id in
+                    guard let self, let row else { return }
+                    self.previewTask(id, from: row)
+                }
                 row.translatesAutoresizingMaskIntoConstraints = false
                 tasksBox.addArrangedSubview(row)
                 row.widthAnchor.constraint(equalTo: tasksBox.widthAnchor).isActive = true
             }
         }
+        followPreview()
         // Up to "Show on Home" rows are visible; the rest scroll.
         let visibleRows = max(1, Prefs.int("dock.taskLimit", 5))
         let rowHeight: CGFloat = 22, spacing = tasksBox.spacing
@@ -1597,6 +1633,9 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
     private static let zoomEase = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
     private var ghosts: [NSView] = []
     private var transitioning = false
+    /// The ball may lean towards the pointer: it rests beside the open
+    /// card (closed, a touch opens the card, and that is the answer).
+    fileprivate var ballCanLean: Bool { expanded && !transitioning && !dragging }
 
     /// Picture of the card. `contentOnly` leaves out the backdrop and veil,
     /// which a page-to-page morph draws itself (continuously).
@@ -1949,7 +1988,7 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
         guard expanded, !heldOpen, focused else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.expanded, !self.heldOpen, self.focused, !self.isKeyWindow,
-                  NSApp.modalWindow == nil else { return }
+                  NSApp.modalWindow == nil, !self.taskPreview.hasKeyboard else { return }
             self.closeCard()
         }
     }
@@ -1959,6 +1998,10 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
             if Prefs.bool("dock.hidden") { orderOut(nil) }
             return
         }
+        taskPreview.close()
+        quickAdd.stringValue = ""
+        quickAdd.isHidden = true
+        HoverDirector.director(of: self)?.clear()
         let hadKeyboard = isKeyWindow
         let canAnimate = !Self.headless && isVisible && !dragging && !cardView.isHidden && !transitioning
         let oldRect = cardView.frame.offsetBy(dx: frame.minX, dy: frame.minY)
@@ -2007,7 +2050,7 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
         // A small margin (and the strip between ball and card) keeps it
         // from flickering shut on the way across.
         let stay = openedFrom.map { window.union($0) } ?? window
-        if stay.insetBy(dx: -10, dy: -10).contains(mouse) {
+        if stay.insetBy(dx: -10, dy: -10).contains(mouse) || taskPreview.contains(mouse) {
             awaySince = nil
             return
         }
@@ -2021,9 +2064,11 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
 
     /// While the pointer rests on the home page: Space = play / pause,
     /// ⌘→ / ⌘← = forward / back 5 s, ⇧⌘→ / ⇧⌘← = next / previous.
+    /// Not while a field on the card is being typed in: these are system-wide
+    /// hotkeys, caught before the input method, so Space would never pick a
+    /// candidate (or type a space) and ⌘← / ⌘→ would not move the caret.
     private func updateHomeKeys(pointerOnCard: Bool = false) {
-        let wanted = expanded && page == .home && pointerOnCard && playing != nil && isVisible
-        if !wanted {
+        if !homeKeysWanted(pointerOnCard: pointerOnCard, visible: isVisible) {
             if !homeKeys.isEmpty { homeKeys = [] }
             return
         }
@@ -2037,6 +2082,17 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
             (kVK_LeftArrow, cmd | shift, { MediaObserver.shared.previousTrack() })
         ]
         homeKeys = bindings.compactMap { HotKey(keyCode: UInt32($0.0), carbonModifiers: $0.1, action: $0.2) }
+    }
+
+    private func homeKeysWanted(pointerOnCard: Bool, visible: Bool) -> Bool {
+        expanded && page == .home && pointerOnCard && playing != nil && visible && !(firstResponder is NSTextView)
+    }
+
+    /// Test hook: whether the playback keys would be on with the pointer on
+    /// Home (decided without registering them, so a test run never takes
+    /// the real Space key).
+    static var debugHomeKeysWanted: Bool {
+        instance().homeKeysWanted(pointerOnCard: true, visible: true)
     }
 
     // MARK: Ball: files dropped on it go to the Shelf
@@ -2190,7 +2246,176 @@ final class FloatingDockPanel: NSPanel, EscDismissable {
         agendaPane.focus(taskID: id)
     }
 
+    /// + on Home: shows (or hides) the field for a new to-do, with the
+    /// keyboard in it.
+    private func toggleQuickAdd() {
+        taskPreview.close()
+        if !quickAdd.isHidden {
+            closeQuickAdd()
+            return
+        }
+        quickAdd.isHidden = false
+        applyGeometry()
+        guard !Self.headless else { return }
+        // Typing needs the keyboard; it goes back when the card closes.
+        focused = true
+        FocusKeeper.activateSelf()
+        makeKeyAndOrderFront(nil)
+        makeFirstResponder(quickAdd)
+        updateHomeKeys()
+    }
+
+    /// Test hook: puts the keyboard in the quick-add field the way a click
+    /// on + does outside a test run.
+    static func debugFocusQuickAdd() {
+        let panel = instance()
+        if panel.quickAdd.isHidden { panel.toggleQuickAdd() }
+        panel.makeFirstResponder(panel.quickAdd)
+    }
+
+    private func closeQuickAdd() {
+        quickAdd.stringValue = ""
+        quickAdd.isHidden = true
+        if firstResponder === quickAdd.currentEditor() { makeFirstResponder(nil) }
+        applyGeometry()
+    }
+
+    /// Return in the field: adds the to-do (no date) and stays ready for
+    /// the next one; an empty field just closes.
+    @objc private func addQuickTodo() {
+        let title = quickAdd.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else {
+            closeQuickAdd()
+            return
+        }
+        TaskStore.shared.add(title: title, note: "", due: nil)
+        quickAdd.stringValue = ""
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard control === quickAdd, selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        closeQuickAdd()
+        return true
+    }
+
+    static func debugQuickAdd(_ title: String?) {
+        let panel = instance()
+        if panel.quickAdd.isHidden { panel.toggleQuickAdd() }
+        guard let title else { return }
+        panel.quickAdd.stringValue = title
+        panel.addQuickTodo()
+    }
+    static func debugQuickAddEscape() { instance().closeQuickAdd() }
+    /// Test hook: Home to-do rows the card actually shows (inside both the
+    /// list's scroll area and the card), and the list's height.
+    static var debugVisibleTaskRows: (rows: Int, listHeight: CGFloat) {
+        let panel = instance()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let list = panel.tasksScroll.convert(panel.tasksScroll.bounds, to: nil)
+        let card = panel.cardView.frame
+        let shown = panel.tasksBox.arrangedSubviews.compactMap { $0 as? DockTaskRow }.filter { row in
+            let frame = row.convert(row.bounds, to: nil)
+            return list.contains(frame) && card.contains(frame) && row.window != nil && !row.isHiddenOrHasHiddenAncestor
+        }
+        return (shown.count, list.height)
+    }
+    static var debugQuickAddShown: Bool { !instance().quickAdd.isHidden }
+    static var debugQuickAddFrame: (field: NSRect, card: NSRect) {
+        let panel = instance()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        return (panel.quickAdd.convert(panel.quickAdd.bounds, to: nil), panel.cardView.frame)
+    }
+
+    /// A click on a Home to-do: its details in a preview (a second click
+    /// on the same one closes it).
+    private func previewTask(_ id: UUID, from row: NSView) {
+        guard let task = TaskStore.shared.item(id) else { return }
+        if taskPreview.taskID == id {
+            taskPreview.close()
+            return
+        }
+        taskPreview.show(task, row: row, card: cardScreenRect)
+    }
+
+    private var cardScreenRect: NSRect { cardView.frame.offsetBy(dx: frame.minX, dy: frame.minY) }
+
+    /// The previewed to-do's row gets the moving highlight; the rest none.
+    private func markPreviewed(_ id: UUID?) {
+        for row in tasksBox.arrangedSubviews.compactMap({ $0 as? DockTaskRow }) {
+            row.setPreviewed(row.taskID == id)
+        }
+    }
+
+    /// The Home rows were rebuilt: the preview moves to its to-do's new
+    /// row, or closes once that to-do is gone.
+    private func followPreview() {
+        guard let id = taskPreview.taskID else { return }
+        let row = tasksBox.arrangedSubviews.compactMap { $0 as? DockTaskRow }.first { $0.taskID == id }
+        guard let row, let task = TaskStore.shared.item(id), !task.done, page == .home, expanded else {
+            taskPreview.close()
+            return
+        }
+        taskPreview.show(task, row: row, card: cardScreenRect)
+    }
+
     static func debugOpenTask(_ id: UUID) { instance().openTask(id) }
+    static var debugPreview: TaskPreview { instance().taskPreview }
+    /// Debug route: Home held open on screen, the first to-do previewed.
+    static func debugPreviewOnScreen() {
+        show()
+        let panel = instance()
+        panel.present(.home, hold: true, focus: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            guard let first = TaskStore.shared.active.first else { return }
+            debugClickTask(first.id)
+        }
+    }
+    /// Test hook: a real mouse click (down + up, through the window's own
+    /// event handling, the card not key) on the middle of this to-do's
+    /// Home row, `count` clicks.
+    static func debugMouseClickTask(_ id: UUID, count: Int = 1) {
+        let panel = instance()
+        guard let row = panel.tasksBox.arrangedSubviews.compactMap({ $0 as? DockTaskRow }).first(where: { $0.taskID == id })
+        else { return }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let frame = row.convert(row.bounds, to: nil)
+        let point = NSPoint(x: frame.minX + 60, y: frame.midY)
+        // On screen for the window server, but invisible and letting real
+        // clicks through, so a person at this Mac is not disturbed.
+        let wasVisible = panel.isVisible, alpha = panel.alphaValue, ignored = panel.ignoresMouseEvents
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        if !wasVisible { panel.orderFrontRegardless() }
+        defer {
+            if !wasVisible { panel.orderOut(nil) }
+            panel.alphaValue = alpha
+            panel.ignoresMouseEvents = ignored
+        }
+        for click in 1...count {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: panel.windowNumber, context: nil, eventNumber: 0,
+                                                     clickCount: click, pressure: type == .leftMouseDown ? 1 : 0) else { continue }
+                panel.sendEvent(event)
+            }
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    }
+    static var debugCardIsKey: Bool { instance().isKeyWindow }
+
+    /// Test hook: a single click on the Home row of this to-do.
+    static func debugClickTask(_ id: UUID) {
+        instance().tasksBox.arrangedSubviews.compactMap { $0 as? DockTaskRow }.first { $0.taskID == id }?.debugClick()
+    }
+    /// Test hook: the Home rows with the highlight, and whether it moves.
+    static var debugPreviewedRows: [(id: UUID, moving: Bool)] {
+        instance().tasksBox.arrangedSubviews.compactMap { $0 as? DockTaskRow }.compactMap { row in
+            row.debugHighlight.map { (row.taskID, $0) }
+        }
+    }
+    static var debugTaskRowClashes: [String] {
+        instance().tasksBox.arrangedSubviews.compactMap { $0 as? DockTaskRow }.flatMap(\.debugClash)
+    }
     @objc private func nextTrack() { MediaObserver.shared.nextTrack() }
     @objc private func previousTrack() { MediaObserver.shared.previousTrack() }
     @objc private func openMediaOwner() { MediaObserver.shared.activateOwner() }
@@ -2252,9 +2477,21 @@ final class CardView: NSView {
 // MARK: - Ball
 
 /// The round icon / pill. Dragging moves the whole widget; a click and a
-/// right-click are passed on to the panel.
-final class DockBallView: NSView {
+/// right-click are passed on to the panel. Under the pointer it lights up
+/// (and, beside the open card, grows a little).
+final class DockBallView: NSView, HoverReactive {
     weak var owner: FloatingDockPanel?
+
+    func hoverChanged(_ hovering: Bool) {
+        Hover.wash(self, hovering, alpha: 0.12, radius: min(bounds.width, bounds.height) / 2)
+        hoverRestScale = 1.08
+        if !hovering || owner?.ballCanLean == true { Hover.move(self, scale: hovering ? 1.08 : 1) }
+    }
+
+    func pressChanged(_ pressed: Bool) {
+        guard owner?.ballCanLean == true || !pressed else { return }
+        Hover.squeeze(self, pressed, to: 0.92)
+    }
     private var grab = NSPoint.zero
     private var moved = false
 
@@ -2483,8 +2720,8 @@ final class ProgressBar: NSView {
         hoverArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { isHovering = false; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) { isHovering = true; Hover.fadeRedraw(self) }
+    override func mouseExited(with event: NSEvent) { isHovering = false; Hover.fadeRedraw(self, in: Hover.fadeOut) }
 
     override func resetCursorRects() {
         if isSeekable { addCursorRect(bounds, cursor: .pointingHand) }
@@ -2537,8 +2774,14 @@ final class ProgressBar: NSView {
 
 /// The player's cover: a click opens the playing app. Handles the click
 /// itself and takes the first click even when the card is not key.
-final class ClickableImageView: NSImageView {
+final class ClickableImageView: NSImageView, HoverReactive {
     var onClick: (() -> Void)?
+
+    func hoverChanged(_ hovering: Bool) {
+        hoverRestScale = 1.06
+        Hover.move(self, scale: hovering ? 1.06 : 1)
+    }
+    func pressChanged(_ pressed: Bool) { Hover.squeeze(self, pressed, to: 0.94) }
     private var pressed = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -2555,8 +2798,13 @@ final class ClickableImageView: NSImageView {
     }
 }
 
-final class ClickableStack: NSStackView {
+final class ClickableStack: NSStackView, HoverReactive {
     var onClick: (() -> Void)?
+
+    func hoverChanged(_ hovering: Bool) {
+        Hover.wash(self, hovering, alpha: 0.08, radius: 6, outset: NSSize(width: 5, height: 2))
+    }
+    func pressChanged(_ pressed: Bool) { Hover.squeeze(self, pressed, to: 0.97) }
     private var pressed = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -2576,27 +2824,35 @@ final class ClickableStack: NSStackView {
 
 // MARK: - Task row
 
-final class DockTaskRow: NSView {
+final class DockTaskRow: NSView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) {
+        Hover.wash(self, hovering, alpha: 0.08, radius: 6, outset: NSSize(width: 4, height: 1))
+    }
+    var hoverPressable: Bool { false }
+
     private let task: TaskItem
+    private let checkbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let label = NSTextField(labelWithString: "")
+    private var dueLabel: NSTextField?
     /// Double-click: open this to-do in the Agenda.
     var onOpen: ((UUID) -> Void)?
+    /// Single click: show its details.
+    var onPreview: ((UUID) -> Void)?
+    var taskID: UUID { task.id }
 
     init(task: TaskItem) {
         self.task = task
         super.init(frame: .zero)
-        let checkbox = NSButton(checkboxWithTitle: "", target: self, action: #selector(markDone))
+        checkbox.target = self
+        checkbox.action = #selector(markDone)
         checkbox.translatesAutoresizingMaskIntoConstraints = false
         checkbox.toolTip = L("Mark done")
-        let label = NSTextField(labelWithString: task.title)
+        label.stringValue = task.title.singleLine
         label.font = .systemFont(ofSize: 12)
         label.textColor = .white
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.toolTip = (task.note.isEmpty ? task.title : "\(task.title)\n\(task.note)") + "\n" + L("Double-click to open")
+        label.makeSingleLine()
+        label.toolTip = L("Click for details, double-click to edit")
         label.translatesAutoresizingMaskIntoConstraints = false
-        let doubleClick = NSClickGestureRecognizer(target: self, action: #selector(openTask))
-        doubleClick.numberOfClicksRequired = 2
-        addGestureRecognizer(doubleClick)
 
         addSubview(checkbox)
         addSubview(label)
@@ -2617,6 +2873,7 @@ final class DockTaskRow: NSView {
             dueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
             dueLabel.translatesAutoresizingMaskIntoConstraints = false
             addSubview(dueLabel)
+            self.dueLabel = dueLabel
             constraints += [
                 dueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
                 dueLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -2635,7 +2892,80 @@ final class DockTaskRow: NSView {
         TaskStore.shared.complete(task.id)
     }
 
-    @objc private func openTask() { onOpen?(task.id) }
+    // The card is usually not the key window (OmniHub stays in the
+    // background), so the row takes the first click itself; the label
+    // under the pointer would otherwise swallow it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit === checkbox || hit.isDescendant(of: checkbox) ? hit : self
+    }
+
+    /// One click: the details; a second: open it in the Agenda.
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 { onOpen?(task.id) } else { onPreview?(task.id) }
+    }
+
+    /// The previewed to-do: a band of light sweeps along the row inside
+    /// a softly pulsing outline (still, with Reduce Motion).
+    private var highlight: CAGradientLayer?
+
+    func setPreviewed(_ on: Bool) {
+        guard on != (highlight != nil) else { return }
+        guard on else {
+            highlight?.removeFromSuperlayer()
+            highlight = nil
+            return
+        }
+        wantsLayer = true
+        let tint = MonthGridView.taskColor
+        let band = CAGradientLayer()
+        band.colors = [tint.withAlphaComponent(0.12), tint.withAlphaComponent(0.42), tint.withAlphaComponent(0.12)].map(\.cgColor)
+        band.locations = [0, 0.5, 1]
+        band.startPoint = CGPoint(x: 0, y: 0.5)
+        band.endPoint = CGPoint(x: 1, y: 0.5)
+        band.cornerRadius = 6
+        band.borderWidth = 1
+        band.borderColor = tint.withAlphaComponent(0.7).cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        band.frame = bounds.insetBy(dx: -2, dy: -1)
+        layer?.insertSublayer(band, at: 0)
+        CATransaction.commit()
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let sweep = CABasicAnimation(keyPath: "locations")
+            sweep.fromValue = [-0.6, -0.3, 0]
+            sweep.toValue = [1, 1.3, 1.6]
+            sweep.duration = 1.8
+            sweep.repeatCount = .infinity
+            sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            band.add(sweep, forKey: "sweep")
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1
+            pulse.toValue = 0.65
+            pulse.duration = 0.9
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            band.add(pulse, forKey: "pulse")
+        }
+        highlight = band
+    }
+
+    override func layout() {
+        super.layout()
+        guard let highlight else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        highlight.frame = bounds.insetBy(dx: -2, dy: -1)
+        CATransaction.commit()
+    }
+
+    /// Test hook: nil without the highlight, else whether it moves.
+    var debugHighlight: Bool? { highlight.map { $0.animation(forKey: "sweep") != nil } }
+
+    func debugClick() { onPreview?(task.id) }
+    var debugClash: [String] { LabelClash.find(in: self, labels: [label], beside: dueLabel) }
 }
 
 /// A thin knob without a track, for lists on the dark card.

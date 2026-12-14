@@ -59,7 +59,8 @@ final class AgendaPane: NSView, DockPage {
     private let accessButton = NSButton(title: L("Open System Settings"), target: nil, action: nil)
     private let dayLabel = NSTextField(labelWithString: "")
     private let titleField = NSTextField()
-    private let noteField = NSTextField()
+    /// Up to four lines, then it scrolls with a scroller.
+    private let noteEditor = NoteEditor(placeholder: L("Note (optional)"), maxLines: 4)
     private let dateToggle = FocusButton(checkboxWithTitle: L("Date"), target: nil, action: nil)
     private let datePicker = NSDatePicker()
     private let addButton = FocusButton(title: L("Add"), target: nil, action: nil)
@@ -106,9 +107,39 @@ final class AgendaPane: NSView, DockPage {
 
     /// Test hook: jump to a day.
     func debugSelect(_ date: Date) { select(Calendar.current.startOfDay(for: date)) }
+    var debugRowClashes: [String] {
+        layoutSubtreeIfNeeded()
+        return listStack.arrangedSubviews.compactMap { $0 as? TaskRowView }.flatMap(\.debugClash)
+    }
+    /// Test hook: edit the note with the caret at its end; returns how far
+    /// the field scrolled down to show it.
+    func debugEditNoteAtEnd() -> CGFloat {
+        let editor = noteEditor.textView
+        guard window?.makeFirstResponder(editor) == true else { return -1 }
+        let end = NSRange(location: (editor.string as NSString).length, length: 0)
+        editor.setSelectedRange(end)
+        editor.scrollRangeToVisible(end)
+        let offset = noteEditor.contentView.bounds.minY
+        window?.makeFirstResponder(nil)
+        return offset
+    }
+
+    /// Test hook: the note field's height and how much of the list shows.
+    var debugFormHeights: (note: CGFloat, list: CGFloat) {
+        layoutSubtreeIfNeeded()
+        return (noteEditor.frame.height, listStack.enclosingScrollView?.frame.height ?? 0)
+    }
+    var debugNoteScrollerShown: Bool { noteEditor.debugScrollerShown }
+    /// Test hook: a key command in the note box, the caret at its end.
+    func debugNoteKey(_ command: Selector) {
+        let editor = noteEditor.textView
+        _ = window?.makeFirstResponder(editor)
+        editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+        editor.doCommand(by: command)
+    }
     func debugShowDone(_ done: Bool) { modePicker.selectedSegment = done ? 1 : 0; reload() }
     var debugForm: String {
-        "title=\(titleField.stringValue) note=\(noteField.stringValue) button=\(addButton.title) "
+        "title=\(titleField.stringValue) note=\(noteEditor.string) button=\(addButton.title) "
             + "editing=\(editingID != nil) highlighted=\(highlightedRow != nil)"
     }
     /// The Tab order of the form, as titles / placeholders.
@@ -117,7 +148,8 @@ final class AgendaPane: NSView, DockPage {
         var view: NSView? = titleField
         for _ in 0..<8 {
             guard let current = view else { break }
-            names.append((current as? NSTextField)?.placeholderString ?? (current as? NSButton)?.title
+            names.append((current as? NSTextField)?.placeholderString ?? (current as? PlaceholderTextView)?.placeholder
+                         ?? (current as? NSButton)?.title
                          ?? (current is NSDatePicker ? "date picker" : "\(type(of: current))"))
             view = current.nextKeyView
             if view === titleField { break }
@@ -219,11 +251,8 @@ final class AgendaPane: NSView, DockPage {
         // Without this, tabbing to the note field fires the action and adds
         // a half-filled item.
         titleField.cell?.sendsActionOnEndEditing = false
-        noteField.placeholderString = L("Note (optional)")
-        noteField.font = .systemFont(ofSize: 12)
-        noteField.target = self
-        noteField.action = #selector(addTask)
-        noteField.cell?.sendsActionOnEndEditing = false
+        noteEditor.onReturn = { [weak self] in self?.addTask() }
+        noteEditor.toolTip = L("Return adds or saves · Option-Return starts a new line")
 
         dateToggle.target = self
         dateToggle.action = #selector(toggleDate)
@@ -254,8 +283,8 @@ final class AgendaPane: NSView, DockPage {
         editRow.isHidden = true
 
         // Tab walks the form: title → note → date → time → Add (→ Cancel).
-        titleField.nextKeyView = noteField
-        noteField.nextKeyView = dateToggle
+        titleField.nextKeyView = noteEditor.textView
+        noteEditor.textView.nextKeyView = dateToggle
         dateToggle.nextKeyView = datePicker
         datePicker.nextKeyView = addButton
         addButton.nextKeyView = cancelButton
@@ -288,12 +317,12 @@ final class AgendaPane: NSView, DockPage {
         summaryLabel.font = .systemFont(ofSize: 10.5)
         summaryLabel.textColor = NSColor(white: 1, alpha: 0.5)
 
-        let right = NSStackView(views: [header, titleField, noteField, dateRow, editRow, scroll, summaryLabel])
+        let right = NSStackView(views: [header, titleField, noteEditor, dateRow, editRow, scroll, summaryLabel])
         right.orientation = .vertical
         right.alignment = .leading
         right.spacing = 8
         right.translatesAutoresizingMaskIntoConstraints = false
-        for view in [header, titleField, noteField, dateRow, editRow, scroll] as [NSView] {
+        for view in [header, titleField, noteEditor, dateRow, editRow, scroll] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             view.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true
         }
@@ -395,7 +424,7 @@ final class AgendaPane: NSView, DockPage {
 
     @objc private func addTask() {
         let due = dateToggle.state == .on ? datePicker.dateValue : nil
-        let note = noteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = noteEditor.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let saved: Bool
         if let editingID {
             saved = TaskStore.shared.update(editingID, title: titleField.stringValue, note: note, due: due)
@@ -416,7 +445,7 @@ final class AgendaPane: NSView, DockPage {
     private func beginEditing(_ task: TaskItem) {
         editingID = task.id
         titleField.stringValue = task.title
-        noteField.stringValue = task.note
+        noteEditor.string = task.note
         dateToggle.state = task.due == nil ? .off : .on
         datePicker.isEnabled = task.due != nil
         if let due = task.due { datePicker.dateValue = due }
@@ -430,7 +459,7 @@ final class AgendaPane: NSView, DockPage {
     private func endEditing() {
         editingID = nil
         titleField.stringValue = ""
-        noteField.stringValue = ""
+        noteEditor.string = ""
         let withDate = Prefs.bool("task.defaultDate", true)
         dateToggle.state = withDate ? .on : .off
         datePicker.isEnabled = withDate
@@ -672,7 +701,10 @@ final class MonthGridView: NSView {
 
 // MARK: - Calendar event row
 
-final class EventRowView: NSView {
+final class EventRowView: NSView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) { Hover.wash(self, hovering, alpha: 0.05, radius: 7) }
+    var hoverPressable: Bool { false }
+
     init(entry: CalendarSource.Entry) {
         super.init(frame: .zero)
         wantsLayer = true
@@ -725,8 +757,14 @@ final class FlippedView: NSView {
 
 // MARK: - Row
 
-final class TaskRowView: NSView {
+final class TaskRowView: NSView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) { Hover.wash(self, hovering, alpha: 0.05, radius: 7) }
+    var hoverPressable: Bool { false }
+
     private let task: TaskItem
+    private var labels: [NSTextField] = []
+    private var dueLabel: NSTextField?
+    var debugClash: [String] { LabelClash.find(in: self, labels: labels, beside: dueLabel) }
     private let checkbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     /// Double-click: edit this to-do.
     var onOpen: ((UUID) -> Void)?
@@ -754,27 +792,31 @@ final class TaskRowView: NSView {
         checkbox.toolTip = task.done ? L("Reopen") : L("Mark done")
         checkbox.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = NSTextField(labelWithString: task.title)
+        let title = NSTextField(labelWithString: task.title.singleLine)
         if task.done {
-            title.attributedStringValue = NSAttributedString(string: task.title, attributes: [
+            title.attributedStringValue = NSAttributedString(string: task.title.singleLine, attributes: [
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue,
                 .foregroundColor: NSColor(white: 1, alpha: 0.5),
                 .font: NSFont.systemFont(ofSize: 13, weight: .medium)])
         }
         title.font = .systemFont(ofSize: 13, weight: .medium)
-        title.lineBreakMode = .byTruncatingTail
+        title.makeSingleLine()
         title.translatesAutoresizingMaskIntoConstraints = false
 
-        let note = NSTextField(labelWithString: task.note)
+        // The note on one line (its line breaks as spaces); the whole of
+        // it shows as the tooltip.
+        let note = NSTextField(labelWithString: task.note.singleLine)
         note.font = .systemFont(ofSize: 11)
         note.textColor = .secondaryLabelColor
-        note.lineBreakMode = .byTruncatingTail
+        note.makeSingleLine()
         note.isHidden = task.note.isEmpty
+        if !task.note.isEmpty { note.toolTip = task.note }
         note.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(checkbox)
         addSubview(title)
         addSubview(note)
+        labels = [title, note]
 
         var constraints: [NSLayoutConstraint] = [
             heightAnchor.constraint(greaterThanOrEqualToConstant: task.note.isEmpty ? 36 : 50),
@@ -802,11 +844,14 @@ final class TaskRowView: NSView {
             let dueLabel = NSTextField(labelWithString: formatter.string(from: due))
             dueLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
             dueLabel.textColor = !task.done && due < Date() ? .systemRed : .tertiaryLabelColor
+            dueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
             dueLabel.translatesAutoresizingMaskIntoConstraints = false
             addSubview(dueLabel)
+            self.dueLabel = dueLabel
             constraints += [
                 dueLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-                dueLabel.centerYAnchor.constraint(equalTo: title.centerYAnchor)
+                dueLabel.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+                title.trailingAnchor.constraint(lessThanOrEqualTo: dueLabel.leadingAnchor, constant: -8)
             ]
         }
 

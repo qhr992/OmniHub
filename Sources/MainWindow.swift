@@ -174,6 +174,7 @@ final class MainWindow: NSWindow, NSWindowDelegate {
         titleAfterBack = [titleLabel.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 14)]
         NSLayoutConstraint.activate(plainTitle)
         contentView = root
+        HoverDirector.install(on: self)
     }
 
     /// Back shows in Help and inside a Settings topic (the page list stays throughout).
@@ -190,6 +191,8 @@ final class MainWindow: NSWindow, NSWindowDelegate {
     private func animateArrival() {
         MainWindowMotion.arrive(host.layer, dx: 0, dy: -8, duration: MainWindowMotion.pageDuration)
         MainWindowMotion.crossfade(titleLabel.layer)
+        // Home's cards come up one after another.
+        if let home = shown as? MainHomeView { MainWindowMotion.stagger(home.cards) }
     }
 
     /// Back (⌘[ too): out of Help, or from a Settings topic to the list of topics.
@@ -406,6 +409,7 @@ final class MainWindow: NSWindow, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        HoverDirector.director(of: self)?.clear()
         if let shown, shown.isDescendant(of: host) {
             (shown as? DockPage)?.pageDidDisappear()
             shown.removeFromSuperview()
@@ -457,6 +461,8 @@ final class MainWindow: NSWindow, NSWindowDelegate {
     func debugHelpButton() { helpButton.performClick(nil) }
     var debugHelpButtonFrame: NSRect { helpButton.convert(helpButton.bounds, to: nil) }
     func debugBack() { backButton.performClick(nil) }
+    /// The arrival a visible window plays when a page is picked.
+    func debugArrive() { animateArrival() }
     var debugHost: NSView { host }
     var debugShown: NSView? { shown }
     var debugHome: MainHomeView { home }
@@ -469,9 +475,15 @@ final class MainWindow: NSWindow, NSWindowDelegate {
 }
 
 /// "‹ Back" as a quiet pill: from a Settings topic back to the list.
-final class BackButton: FocusButton {
+final class BackButton: FocusButton, HoverReactive {
     private var hovering = false {
-        didSet { if hovering != oldValue { needsDisplay = true } }
+        didSet { if hovering != oldValue { Hover.fadeRedraw(self, in: hovering ? Hover.fadeIn : Hover.fadeOut) } }
+    }
+
+    func hoverChanged(_ on: Bool) {
+        hovering = on
+        // Leans back, the way it goes.
+        Hover.move(self, dx: on ? -2 : 0)
     }
 
     init() {
@@ -500,16 +512,6 @@ final class BackButton: FocusButton {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                       owner: self, userInfo: nil))
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
 
     private var shape: NSBezierPath { NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 14, yRadius: 14) }
 

@@ -271,7 +271,10 @@ extension ClipboardPane: NSTableViewDataSource, NSTableViewDelegate {
 
 // MARK: - Cell
 
-final class ClipCellView: NSTableCellView {
+final class ClipCellView: NSTableCellView, HoverReactive {
+    func hoverChanged(_ hovering: Bool) { Hover.wash(self, hovering, alpha: 0.06, radius: 6) }
+    var hoverPressable: Bool { false }
+
     var onToggleFavourite: (() -> Void)?
     var onDelete: (() -> Void)?
 

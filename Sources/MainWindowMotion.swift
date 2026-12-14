@@ -25,6 +25,16 @@ enum MainWindowMotion {
         group(layer, [move, fade], duration: reduceMotion ? 0.16 : duration, delay: delay, key: "omnihub.arrive")
     }
 
+    /// Cards arriving one after another, each rising into place: the
+    /// manner of a store page revealing its tiles.
+    static func stagger(_ views: [NSView], rise: CGFloat = 14, step: CFTimeInterval = 0.05) {
+        for (index, view) in views.enumerated() {
+            // Starts `rise` points lower on screen.
+            let below = view.superview?.isFlipped == true ? rise : -rise
+            arrive(view.layer, dx: 0, dy: below, duration: 0.5, delay: Double(index) * step)
+        }
+    }
+
     /// A text change as a crossfade.
     static func crossfade(_ layer: CALayer?, duration: CFTimeInterval = 0.22) {
         let fade = CATransition()

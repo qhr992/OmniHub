@@ -67,7 +67,7 @@ final class SidebarList: NSStackView {
 
 /// One row of a `SidebarList`: badge, title, and a rounded highlight when
 /// selected or under the pointer.
-final class SidebarRow: FocusButton {
+final class SidebarRow: FocusButton, HoverReactive {
     let itemTitle: String
     var onArrow: ((Int) -> Void)?
     var isSelected = false {
@@ -81,8 +81,16 @@ final class SidebarRow: FocusButton {
     private let tint: NSColor
     private let label: NSTextField
     private var hovering = false {
-        didSet { if hovering != oldValue { needsDisplay = true } }
+        didSet { if hovering != oldValue { Hover.fadeRedraw(self, in: hovering ? Hover.fadeIn : Hover.fadeOut) } }
     }
+    private var badge: NSView?
+
+    func hoverChanged(_ on: Bool) {
+        hovering = on
+        // The badge leans in a little, as a web menu's icon would.
+        if let badge { Hover.move(badge, scale: on ? 1.1 : 1) }
+    }
+    func pressChanged(_ pressed: Bool) { Hover.squeeze(self, pressed, to: 0.97) }
 
     init(item: SidebarList.Item, height: CGFloat) {
         itemTitle = item.title
@@ -98,6 +106,7 @@ final class SidebarRow: FocusButton {
         heightAnchor.constraint(equalToConstant: height).isActive = true
 
         let badge = BadgeView(symbol: item.symbol, tint: item.tint, side: height - 12)
+        self.badge = badge
         label.font = .systemFont(ofSize: 13)
         label.textColor = NSColor(white: 1, alpha: 0.78)
         label.lineBreakMode = .byTruncatingTail
@@ -116,16 +125,6 @@ final class SidebarRow: FocusButton {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                       owner: self, userInfo: nil))
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
